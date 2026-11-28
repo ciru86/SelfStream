@@ -466,8 +466,22 @@ app.get('/proxy/hls/manifest.m3u8', async (req: any, res: any) => {
 
         console.log(`[HLS Proxy] Fetching: ${upstream.substring(0, 100)}...`);
 
-        const { body, statusCode } = await request(upstream, { headers });
+        let upstreamResponse = await request(upstream, { headers });
+        const upstreamUrl = new URL(upstream);
+        if (upstreamResponse.statusCode === 403 &&
+            upstreamUrl.hostname === 'vixsrc.to' &&
+            upstreamUrl.pathname.startsWith('/playlist/') &&
+            upstreamUrl.searchParams.get('h') === '1') {
+            // VixSrc may reject FHD while serving the same playlist without h=1.
+            await upstreamResponse.body.dump();
+            upstreamUrl.searchParams.delete('h');
+            console.log('[HLS Proxy] VixSrc rejected FHD playlist (403); retrying without h=1');
+            upstreamResponse = await request(upstreamUrl.toString(), { headers });
+        }
+        const { body, statusCode } = upstreamResponse;
         if (statusCode !== 200) {
+            console.log(`[HLS Proxy] Upstream playlist returned ${statusCode}`);
+            await body.dump();
             return res.status(502).send(`#EXTM3U\n# Upstream error ${statusCode}`);
         }
 
